@@ -6,7 +6,7 @@ RARE (Reference-Anchored Ranking Estimator for atomic Configuration Interaction)
 
 - Anaconda (recommended) for the Python environment; see the RARE manual for installation details
 - Python 3.8+ with NumPy and TensorFlow 
-- GRASP2018 (`rcsfgenerate`, `rcsfzerofirst`, `rmcdhf_mpi`, ...)
+- [GRASP2018](https://github.com/compas/grasp) (`rcsfgenerate`, `rcsfzerofirst`, `rmcdhf_mpi`, ...)
 
 please see the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual/RARE_MANUAL.pdf) for installation details
 
