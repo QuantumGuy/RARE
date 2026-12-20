@@ -8,7 +8,7 @@ RARE (Reference-Anchored Ranking Estimator for atomic Configuration Interaction)
 - Python 3.8+ with NumPy and TensorFlow 
 - GRASP2018 (`rcsfgenerate`, `rcsfzerofirst`, `rmcdhf_mpi`, ...)
 
-please see the RARE manual (`RARE_MANUAL.pdf`) for installation details
+please see the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual/RARE_MANUAL.pdf) for installation details
 
 
 
