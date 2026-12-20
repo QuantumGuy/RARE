@@ -27,7 +27,7 @@ cd RARE
 make install        # creates ../bin/run_atom and adds it to PATH
 ```
 
-For installation details, see the RARE manual (`RARE_MANUAL.pdf`).
+For installation details, see the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual/RARE_MANUAL.pdf).
 
 ## Quick start
 
@@ -44,8 +44,8 @@ For another atom or ion, create a work directory containing `inputs/` (`smallgen
 run_atom 
 ```
 
-For details on the interactive commands, see the RARE manual (`RARE_MANUAL.pdf`).
+For details on the interactive commands, see the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual/RARE_MANUAL.pdf`).
 
 ## Documentation
 
-See the RARE manual (`RARE_MANUAL.pdf`) for the full workflow, input files, parameters, and troubleshooting.
+See the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual/RARE_MANUAL.pdf) for the full workflow, input files, parameters, and troubleshooting.
