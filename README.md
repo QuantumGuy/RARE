@@ -1,6 +1,6 @@
 # RARE: Reference-Anchored Ranking Estimator for atomic Configuration Interaction
 
-RARE (Reference-Anchored Ranking Estimator for atomic Configuration Interaction) is a Python package for Relativistic Configuration-Interaction (RCI) calculations with GRASP2018. It uses a small neural network to rank configuration state functions (CSFs) and feeds only the dominant subset to GRASP, iterating until the level energies converge. The aim is to make large-scale RCI calculations with very large CSF expansions practical: instead of diagonalizing the full space at once, RARE starts from a small reference calculation, learns which CSFs matter most, and progressively adds the selected CSFs to the GRASP runs. It supports single-J and multi-(J, pi) calculations and can be used for energy-structure studies such as atomic clock candidates and other highly charged ions.
+RARE (Reference-Anchored Ranking Estimator for atomic Configuration Interaction) is a Python package for Relativistic Configuration-Interaction (RCI) calculations with GRASP2018. It uses a small neural network to rank configuration state functions (CSFs) and feeds only the dominant subset to GRASP, iterating until the level energies converge. The aim is to make large-scale RCI calculations with very large CSF expansions practical: instead of diagonalizing the full space at once, RARE starts from a small reference calculation, learns which CSFs matter most, and progressively adds the selected CSFs to the GRASP runs. It supports single-J and multi-(J, pi) calculations and can be used for energy-structure studies such as atomic clock candidates and other highly charged ions. Detailed description on related work, please reference toarxiV .
 
 ## Requirements
 
@@ -14,7 +14,7 @@ please see the [RARE manual](https://github.com/QuantumGuy/RARE/blob/main/manual
 
 ## Install
 
-To use RARW, first clone this Git repository
+To use RARE, first clone this Git repository
 
 ```bash
 git clone git@github.com:QuantumGuy/RARE.git
