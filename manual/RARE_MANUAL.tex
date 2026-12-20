@@ -1,0 +1,468 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+
+\usepackage{xcolor}
+\usepackage{tcolorbox}
+\newtcolorbox{commandblock}{
+  colback=gray!10,
+  colframe=gray!10,
+  boxrule=0pt,
+  arc=0pt,
+  left=6pt,
+  right=6pt,
+  top=4pt,
+  bottom=4pt,
+  before skip=4pt,
+  after skip=4pt
+}
+\newcommand{\dxb}[2][red]{\textcolor{#1}{#2}}
+
+\titlespacing*{\section}{0pt}{10pt}{5pt}
+\titlespacing*{\subsection}{0pt}{8pt}{3pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{3em}
+
+\title{\textbf{RARE: Reference-Anchored Ranking Estimator\\[2pt]
+for Large Scale Atomic Configuration Interaction Calculation}\\[6pt]
+
+\LARGE User Guide}
+\author{Yongjian Jia, Xiaobin Ding}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\noindent
+The Reference-Anchored Ranking Estimator (RARE) algorithm selects configuration state functions (CSFs) for relativistic configuration-interaction calculations with GRASP2018. Before each diagonalization, a small neural network ranks the full CSF pool, and calculations are performed only on a subset. After each run, the subset is gradually enlarged and the network is retrained until the level energies converge. The GRASP calculation procedure follows the standard scheme \cite{FroeseFischer2019}. Physical features of candidate configurations relative to the reference state, including excitation patterns, electron number variations, and energy differences, need to be constructed prior to wavefunction selection. This document describes the accompanying Python scripts.
+
+RARE is implemented by the Sieve class in RARE\_sieve.py. The name “sieve” refers to the CSF screening stage; driver scripts import this class and follow the workflow shown in Sec.~\ref{sec:flowchart}.
+
+All scripts run in the work directory containing the GRASP input and output files.  The Pr$^{9+}$ case in Sec.~\ref{sec:worked} is a packaged check; \texttt{run\_atom} drives the numbered steps.
+
+
+%=====================================================================
+\section{Preparation}
+
+\subsection{Anaconda and Python}
+Install Anaconda (replace the installer name if a newer version is used):
+\begin{commandblock}
+\begin{verbatim}
+wget https://repo.anaconda.com/archive/Anaconda3-2026.07-1-Linux-x86_64.sh
+chmod +x Anaconda3-2026.07-1-Linux-x86_64.sh
+./Anaconda3-2026.07-1-Linux-x86_64.sh
+\end{verbatim}
+\end{commandblock}
+
+Create and activate an environment with Python 3.9, NumPy, and
+TensorFlow:
+\begin{commandblock}
+\begin{verbatim}
+conda create -n graspAI python=3.9.18 numpy=1.26.4 tensorflow==2.11.0
+conda activate graspAI
+\end{verbatim}
+\end{commandblock}
+
+Check the imports:
+\begin{commandblock}
+\begin{verbatim}
+python -c "import numpy, tensorflow; 
+print(numpy.__version__, tensorflow.__version__)"
+\end{verbatim}
+\end{commandblock}
+
+\subsection{GRASP2018}
+
+RARE is used with an already compiled GRASP2018.  If GRASP is not
+installed, the tagged source is available at
+\url{https://github.com/compas/grasp/archive/refs/tags/2018-12-03.tar.gz};
+compile it following the GRASP2018 instructions.  The coefficient
+export below must be applied before the final build.
+
+\subsection{Patched coefficient output}
+
+RARE can interact with GRASP2018, yet minor modifications and a rebuild of GRASP are required beforehand. To obtain the full mixing coefficients $c_i$ for single- or multi-configuration calculations and write each $c_i$ to a file following the order in the CSF list, we need to replace the coefficient export subroutine of \texttt{rmcdhf\_mpi}.
+
+
+\begin{commandblock}
+\begin{verbatim}
+cp RARE/patches/csfwgt.f90 grasp-2018-12-03/src/appl/rmcdhf90_mpi/csfwgt.f90
+\end{verbatim}
+\end{commandblock}
+
+Then rebuild:
+\begin{commandblock}
+\begin{verbatim}
+cd grasp-2018-12-03
+source make_environment_gfortran_UBC
+# or
+source make_environment_ifor_UBC
+cd src
+make clean
+make
+\end{verbatim}
+\end{commandblock}
+
+
+After the \texttt{rmcdhf\_mpi} calculation for arbitrary configurations, the output could be checked in two ways: the number of
+lines in \texttt{csfwgt\_rmcdhf\_mpi.dat} must equal to the number of CSFs in
+\texttt{rcsf.inp}, and the number of the squared coefficients must equal to the
+number of levels. If either check fails, the coefficient file might not correspond to the current CSF list and the iteration may not proceed.
+
+
+
+
+
+%=====================================================================
+\section{Installing RARE}\label{sec:install}
+
+Copy the RARE package into the compiled GRASP2018 tree and install it:
+
+\begin{commandblock}
+\begin{verbatim}
+cp -r RARE grasp-2018-12-03/
+cd grasp-2018-12-03/RARE
+make install
+ls -l ../bin/run_atom
+\end{verbatim}
+\end{commandblock}
+
+Open a new terminal, or run \texttt{source \textasciitilde/.bashrc},
+then check the installation:
+
+\begin{commandblock}
+\begin{verbatim}
+command -v run_atom
+make verify
+\end{verbatim}
+\end{commandblock}
+
+The first command should print
+\texttt{.../grasp-2018-12-03/bin/run\_atom}.  See Sec.~\ref{sec:adapt} Common problems. if the command is not found or the installation fails.
+
+The resulting layout is
+
+\noindent\begin{minipage}{\linewidth}
+\small
+\begin{verbatim}
+grasp-2018-12-03/
+  bin/                 # GRASP executables and the run_atom link
+  RARE/                # this package
+    run_atom.sh
+    Makefile
+    *.py
+    steps/
+    case_Pr9+/
+      inputs/
+
+
+\end{verbatim}
+\end{minipage}
+
+
+%=====================================================================
+\section{RARE code and workflow}
+
+\subsection{Core Python modules}
+
+The following list gives the Python programs in the package.
+
+\begin{enumerate}
+  \item Programs in the selection chain:
+    \begin{enumerate}
+      \item \texttt{RARE\_gen\_rcsf.py} --- reads \texttt{rcsf.head} and
+            \texttt{rcsf.full}, and writes \texttt{rcsf.npy} with the
+            block map.
+      \item \texttt{RARE\_initial.py} --- writes the random initial set and
+            the first \texttt{rcsf.inp}.
+      \item \texttt{RARE\_features.py} --- writes the per-block reference and
+            the seven-channel \texttt{rcsf\_aug\_v4.npy}.
+      \item \texttt{RARE\_pick.py} --- trains the network, ranks the pool, and
+            writes the next \texttt{rcsf.inp}.
+    \end{enumerate}
+  \item Supporting modules:
+    \begin{enumerate}
+      \item \texttt{RARE\_sieve.py} --- the \texttt{Sieve} class: state, file
+            I/O, training, and selection.
+      \item \texttt{RARE\_model.py} --- the CSF-net architecture.
+      \item \texttt{RARE\_pond.py} --- pool construction and base features.
+      \item \texttt{RARE\_grasp\_blocks.py} --- $(J,\pi)$ block parsing and
+            \texttt{csfwgt} row mapping.
+    \end{enumerate}
+  \item Energy and trimming tools:
+    \begin{enumerate}
+      \item \texttt{RARE\_check\_energy.py} --- energies, convergence history,
+            and the reference gap.
+      \item \texttt{RARE\_block\_stats.py} --- per-block weight coverage and
+            the equivalent cutlog.
+      \item \texttt{RARE\_trim.py} --- optional final cutlog trimming.
+    \end{enumerate}
+\end{enumerate}
+
+%=====================================================================
+\clearpage
+\subsection{Workflow}
+\label{sec:flowchart}
+
+The chart below is a plain-text map of the pipeline.  It is deliberately
+kept in \texttt{verbatim} form: no drawing package is required, and the
+commands can be copied directly from the boxes.
+
+{\small
+\begin{center}
+\begin{minipage}{0.79\linewidth}
+\begin{verbatim}
++-------------------------------------------------------------+
+| 0  Prepare GRASP inputs: smallgen, biggen, rwfn.prim.inp    |
+|    rcsfgenerate -> rcsf.head; rcsfzerofirst -> rcsf.full    |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 1  RARE_gen_rcsf.py: base features and block map            |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 2  RARE\_initial.py: random initial set -> rcsf.inp         |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 3  rmcdhf_mpi: csfwgt_rmcdhf_mpi.dat, rmcdhf.sum            |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 4  RARE\_features.py: seven channels -> rcsf_aug_v4.npy     |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 5  RARE\_pick.py: train, rank, select -> rcsf.inp           |
++-----------------------------+-------------------------------+
+                              v
+                              v
++-------------------------------------------------------------+
+| 6  rmcdhf_mpi + RARE_check_energy.py                        |
++-----------------------------+-------------------------------+
+                              v
+                              v
+                    +----------------------+
+                    |      converged?      |
+                    +----+------------+----+
+                    no   |            | yes
+                         v            v
+                         v            v
+          +------------------+   +-----------------------------+
+          | back to 5        |   | 7  RARE\_trim.py (optional) |
+          | (next cutlog)    |   |    RARE_block_stats.py      |
+          +------------------+   |    rmcdhf_mpi +             |
+                                 |    RARE_check_energy.py     |
+                                 +--------------+--------------+
+                                                
+                                               
+                               
+\end{verbatim}
+\end{minipage}
+\end{center}
+}
+\clearpage
+
+%=====================================================================
+\section{Test case: \texorpdfstring{\(^3P_0\)--\(^3P_1\)}{3P0-3P1} excitation energy of \texorpdfstring{Pr\(^{9+}\)}{Pr9+}}
+\label{sec:worked}
+
+The Pr$^{9+}$ case is a quick check of the installation.  The packaged
+directory \texttt{case\_Pr9+} contains only \texttt{inputs/}:
+
+\begin{verbatim}
+case_Pr9+/
+  inputs/
+    smallgen
+    biggen
+    rwfn.prim.inp
+    run_grasp.sh
+    isodata
+\end{verbatim}
+
+From that directory run
+
+\begin{commandblock}
+\begin{verbatim}
+cd grasp-2018-12-03/RARE/case_Pr9+
+run_atom --rounds 3 --clean --trim
+\end{verbatim}
+\end{commandblock}
+
+This uses the default parameters and RCI step is optional and manual.  For another atom, change the values in the interactive setup described in
+Sec.~\ref{sec:adapt}; the Pr$^{9+}$ case itself is only a default test.
+
+\section{Parameters and adaptation}\label{sec:adapt}
+
+\subsection{Input files for another atom}
+
+The five files in \texttt{inputs/} describe the atom and the GRASP calculation. These files are provided by users and are not part of the shared RARE source. A prerequisite for running RARE is that an adapted \texttt{inputs/} directory exists in the current working directory.
+
+\begin{itemize}
+  \item \texttt{smallgen} --- the \texttt{rcsfgenerate} input deck for
+        the important (small) basis.  It defines the principal CSFs,
+        which are placed at the front of each block and are not ranked
+        by the network.
+  \item \texttt{biggen} --- the \texttt{rcsfgenerate} input deck for
+        the large basis, that is, the full CSF space that is too large
+        to calculate directly.  It must use the same active orbital set
+        as \texttt{smallgen}, so that both lists have the same
+        $(J,\pi)$ blocks and the principal CSFs can be placed at the
+        front of the large-basis blocks.  RARE selects the remaining
+        CSFs from this large pool.
+  \item \texttt{rwfn.prim.inp} --- the \texttt{.w} file obtained after
+        optimizing the important basis layer by layer in GRASP.  It
+        supplies the radial functions for \texttt{rwfnestimate} and
+        \texttt{rmcdhf}.
+  \item \texttt{run\_grasp.sh} --- the GRASP execution script for the
+        local machine.  Edit the MPI launcher, the radial-wavefunction
+        file, and the output paths.
+  \item \texttt{isodata} --- the GRASP nuclear-data file used by
+        \texttt{rwfnestimate} and \texttt{rmcdhf}.
+\end{itemize}
+
+\subsection{Interactive driver}
+
+The parameters in \texttt{RARE\_pick.py}, \texttt{RARE\_trim.py}, and
+\texttt{RARE\_check\_energy.py} are starting values, not universal constants.
+They depend on the basis size, the number of blocks, and the required
+accuracy, and should be adjusted for each atom.  To avoid editing the
+shared code for every atom, RARE provides an interactive driver.
+
+In a work directory, run 
+\begin{commandblock}
+	\begin{verbatim}
+run_atom
+	\end{verbatim}
+\end{commandblock} 
+
+The following interactive commands will appear to specify the user's computational requirements.
+
+\begin{itemize}
+  \item \texttt{Maximum RARE iterations, including step 3:} --- how many
+        times the CSF pool may be expanded.  Step 3 is the first
+        expansion and step 4 has at most this number minus one rounds.
+        Large bases usually need more rounds; the run stops earlier if
+        the energy criterion is met.  This prompt has no default; enter
+        a positive integer.
+  \item \texttt{Resume an interrupted run? (y/n)} --- if the previous
+        run was stopped by Ctrl+C or a network problem, answer
+        \texttt{y} to continue from the saved steps.  For a new run,
+        answer \texttt{n}.
+  \item \texttt{Clean generated files first? (y/n)} --- answer
+        \texttt{y} to remove old \texttt{rcsf.*}, \texttt{save\_*},
+        \texttt{logs/}, and \texttt{tmp\_mpi/} in this work directory.
+        The \texttt{inputs/} directory is kept.
+  \item \texttt{Initial random fraction in percent (1\%-5\%, default=1)} --- the percentage of the CSF pool selected at
+        random for the first GRASP run.  This initial set is drawn
+        randomly from the pool to give RARE the complete feature set for
+        training.  Too small a value may miss important CSFs; too large
+        a value makes the first diagonalization expensive.  This initial
+        set is random and does not use a cutlog.
+  \item \texttt{LABEL\_FIRST\_FRAC (0.01-0.20, default=0.05)} --- the
+        top fraction of each $(J,\pi)$ block marked as important when
+        the network is first trained.  A smaller fraction gives stricter
+        labels and improves the prediction efficiency, but a fraction
+        that is too small leaves too few positive samples and the
+        prediction can fail.  This is equivalent to a per-block cutlog.
+  \item \texttt{LABEL\_STEP (0.1-1.0, default=0.5)} --- how much the
+        label threshold is loosened in each prediction round.  A value
+        of 0.5 means the cutlog is lowered by 0.5 every round.  A step
+        that is too small expands the selected space slowly and needs
+        more rounds; a step that is too large makes the network learn
+        too loosely and lowers the prediction efficiency.
+  \item \texttt{PRED\_TOP\_FRACTION (0.06-0.20, default=0.10)} --- in
+        each round the network scores the CSFs that remain in the pool
+        and sorts them from high to low; this top fraction is added to
+        the next \texttt{rcsf.inp} as the important CSFs predicted for
+        that round.  It is a fraction rather than a cutlog, but
+        \texttt{RARE\_block\_stats.py} can translate it into an equivalent
+        cutlog.
+  \item \texttt{BALANCING\_RATIO (0-1, default=0.5)} --- to give the
+        network positive samples to learn from, RARE also draws random
+        CSFs from the remaining pool.  This value sets how many such
+        random CSFs are added per network-selected CSF in the round,
+        that is, the multiple of the network-selected important CSFs.
+        A value of 0 adds no random states and uses only the network
+        ranking; a larger value adds more exploration but can slow
+        convergence.
+  \item \texttt{SUCC\_TOL\_MEV (meV, default=10 meV)} --- the
+        convergence criterion between two consecutive iterations, in
+        meV.  A smaller value is stricter and usually needs more rounds.
+        This value is always written to \texttt{rare\_config.sh}; do not
+        remove it.  Without it, \texttt{RARE\_check\_energy.py} falls back to
+        0.05 meV, which is usually too strict, so the run uses all
+        configured rounds instead of stopping early.
+  \item \texttt{Run final trim? (y/n)} --- run step 5 after the
+        iterations.  The trim removes CSFs below a cutlog boundary; the
+        boundary is the cutlog of the last round of each block minus
+        0.3.
+  \item \texttt{Run now? (y/n)} --- answer \texttt{y} to start
+        immediately; answer \texttt{n} to print the equivalent command
+        without running it.
+\end{itemize}
+
+The answers are written to \texttt{rare\_config.sh}; Step 4 stops early whenever the successive change is within \texttt{SUCC\_TOL\_MEV}; if the criterion is never met, all \texttt{-{}-rounds - 1} iterations run and the run reports that it did not converge. To compute or run an individual step separately, copy the corresponding \texttt{.py} file from \texttt{RARE/} into the current working directory.
+
+
+\subsection{Common problems}
+
+\begin{itemize}
+  \item \texttt{set: pipefail}: the scripts still have Windows CRLF
+        line endings.  Run \texttt{make fix} in \texttt{RARE/}; it also
+        restores the execute bits.
+  \item \texttt{make install} fails or \texttt{../bin/run\_atom} is
+        missing: check the permission of \texttt{grasp-2018-12-03/bin}
+        or use \texttt{make install BINDIR=...}.  \texttt{make install}
+        removes Windows CRLF endings, restores execute bits, creates
+        \texttt{../bin/run\_atom}, and adds \texttt{../bin} to
+        \texttt{\textasciitilde/.bashrc} if necessary.
+  \item \texttt{run\_atom: command not found}: run \texttt{make install}
+        if needed, then open a new terminal or run
+        \texttt{source \textasciitilde/.bashrc}.  Check with
+        \texttt{command -v run\_atom} and \texttt{make verify}; if it
+        still fails, add \texttt{.../grasp-2018-12-03/bin} to
+        \texttt{PATH} or reinstall with \texttt{make install BINDIR=...}.
+        \texttt{make check} and \texttt{make doctor} are optional checks;
+        \texttt{make doctor} checks Python, NumPy, TensorFlow, GRASP
+        commands, and \texttt{run\_atom}.
+  \item \texttt{Permission denied}: the execute bit was lost in the
+        transfer; \texttt{make fix} restores it.
+  \item \texttt{-{}-rounds N is required}: a new run needs the maximum
+        number of expansions, for example \texttt{run\_atom -{}-rounds 10}.
+  \item After Ctrl+C, rerun with \texttt{-{}-resume} and the same
+        \texttt{-{}-rounds}, without \texttt{-{}-clean}.  Completed
+        steps are skipped; step 4 counts its finished
+        \texttt{step4\_check\_*.log} files.  If GRASP was interrupted
+        mid-run, the missing \texttt{csfwgt\_rmcdhf\_mpi.dat} or
+        \texttt{rmcdhf.sum} is detected and only GRASP is repeated.
+  \item A \texttt{csfwgt} row-count or $\sum c_i^2$ error means the
+        patched \texttt{csfwgt.f90} was not used; rebuild
+        \texttt{rmcdhf\_mpi} as described in Section~1.3.
+  \item Missing \texttt{inputs/...}: the five atomic inputs belong to the
+        work directory, not to \texttt{RARE/}.
+  \item To repeat a completed step, \texttt{-{}-resume} alone is not
+        enough: remove its \texttt{stepN.done} marker and restore the
+        state before it.  Repeating step~3 also needs the initial
+        \texttt{save\_init\_random\_v4} state and removal of later
+        step~4/5 markers and \texttt{save\_top\_r*} states.
+  \item trim always uses the last-round cutlog of each block minus 0.3.
+
+
+\end{itemize}
+
+\bibliographystyle{unsrt}
+\bibliography{121}
+
+\end{document}
