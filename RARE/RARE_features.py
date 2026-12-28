@@ -1,3 +1,27 @@
+"""
+RARE_features.py — reference CSF and the 7-channel feature tensor, in one step
+=============================================================================
+Part 1 extracts the reference CSF of each (J, pi) block (the CSF carrying the
+largest coefficient in the last GRASP run).  Part 2 encodes every pool CSF as
+seven numbers per relativistic subshell, the last three relative to that block's
+reference.
+
+Inputs  (working directory):
+    rcsf.full, rcsf.head        block-structured CSF lists
+    csfwgt_rmcdhf_mpi.dat       coefficients from the last GRASP run
+    rmcdhf.sum                  per-subshell DHF orbital energies
+
+Outputs:
+    reference_occupancy_blocks.npy
+    rcsf_aug_v4.npy             (N, n_orb * 7): occ, J2, J2cpl, eps, e_i, dN, dE
+    csf_gap_eV.npy              raw per-CSF energy gap (eV)
+    reference_info.txt, orbital_energies.txt
+
+Usage:
+    python RARE_features.py
+=============================================================================
+"""
+
 import numpy as np
 import re
 import os
@@ -369,11 +393,22 @@ def augment():
     eps_eV = eps_vec * 27.2114
     epsl = np.log10(np.maximum(eps_vec, 1e-4))
     lo_e, hi_e = float(epsl.min()), float(epsl.max())
-    eps_norm = (epsl - lo_e) / max(hi_e - lo_e, 1e-9) * 2.0 - 1.0
+    eps_norm = np.clip(
+        (epsl - lo_e) / max(hi_e - lo_e, 1e-9), 0.0, 1.0)
 
     basis = np.load("rcsf.npy", mmap_mode="r")
     N = basis.shape[0]
     X = np.asarray(basis, dtype=np.float32).reshape(N, -1, 3)
+
+    # Raw GRASP 2J integers are stored in rcsf.npy.  Min-max normalize the
+    # two angular-momentum channels to [0,1] over the whole pool, like all
+    # other input channels.
+    j2_lo, j2_hi = float(X[:, :, 1].min()), float(X[:, :, 1].max())
+    j2c_lo, j2c_hi = float(X[:, :, 2].min()), float(X[:, :, 2].max())
+    j2_span = max(j2_hi - j2_lo, 1e-9)
+    j2c_span = max(j2c_hi - j2c_lo, 1e-9)
+    print(f"  J2/J2cpl range: J2 [{j2_lo:g},{j2_hi:g}]  "
+          f"J2cpl [{j2c_lo:g},{j2c_hi:g}] -> [0,1]")
 
     ref_frac = load_reference(orbs)
 
@@ -395,12 +430,17 @@ def augment():
               f"(blocks {sorted(set(block_id.tolist()))})")
     if ref_frac is None:
 
+        Xn = np.array(X, dtype=np.float32, copy=True)
+        Xn[:, :, 1] = np.clip(
+            (Xn[:, :, 1] - j2_lo) / j2_span, 0.0, 1.0)
+        Xn[:, :, 2] = np.clip(
+            (Xn[:, :, 2] - j2c_lo) / j2c_span, 0.0, 1.0)
         E = np.broadcast_to(eps_norm[None, :, None],
                             (N, len(orbs), 1)).astype(np.float32)
-        Xaug = np.concatenate([X, E], axis=-1).reshape(N, -1)
+        Xaug = np.concatenate([Xn, E], axis=-1).reshape(N, -1)
         np.save("rcsf_aug.npy", Xaug)
         print(f"  wrote rcsf_aug.npy        ({N} CSFs x {Xaug.shape[1]} features)")
-        print("  feature layout per orbital: [occ_frac, J2, J2cpl, eps_norm]  (J2/J2cpl raw, J-safe)")
+        print("  feature layout per orbital: [occ_frac, J2, J2cpl, eps_norm]  (all [0,1])")
     else:
 
         maxnum = np.array([maxnum_from_label(o) for o in orbs], dtype=np.float32)
@@ -423,7 +463,9 @@ def augment():
         del occ_num, ref_num, de_all
 
         dn_norm = dn_all / max(float(dn_all.max()), 1.0)
-        de_norm = de_log / max(float(np.abs(de_log).max()), 1e-9)
+        de_lo, de_hi = float(de_log.min()), float(de_log.max())
+        de_norm = np.clip(
+            (de_log - de_lo) / max(de_hi - de_lo, 1e-9), 0.0, 1.0)
         del dn_all, de_log
 
         from numpy.lib.format import open_memmap
@@ -435,8 +477,10 @@ def augment():
             B = np.asarray(basis[lo:hi], dtype=np.float32).reshape(hi - lo, len(orbs), 3)
             block = np.empty((hi - lo, len(orbs), 7), dtype=np.float32)
             block[:, :, 0] = B[:, :, 0]
-            block[:, :, 1] = B[:, :, 1]
-            block[:, :, 2] = B[:, :, 2]
+            block[:, :, 1] = np.clip(
+                (B[:, :, 1] - j2_lo) / j2_span, 0.0, 1.0)
+            block[:, :, 2] = np.clip(
+                (B[:, :, 2] - j2c_lo) / j2c_span, 0.0, 1.0)
             block[:, :, 3] = eps_norm[None, :]
             if ref_rows is None:
                 block[:, :, 4] = np.abs(B[:, :, 0] - ref_frac[None, :])
@@ -448,7 +492,7 @@ def augment():
         del out
         print(f"  wrote rcsf_aug_v4.npy      ({N} CSFs x {len(orbs) * 7} features)")
         print("  feature layout per orbital: [occ_frac, J2, J2cpl, "
-              "eps_norm, e_i, dN, dE]  (J2/J2cpl raw, J-safe)")
+              "eps_norm, e_i, dN, dE]  (all [0,1])")
 
     with open("orbital_energies.txt", "w") as f:
         f.write("# orbital  eps_Hartree   eps_eV        norm\n")
